@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI模拟华语辩论赛 · 启动台</title>
+    <style>
+        :root {
+            --bg: #0b0b1a; --panel-bg: #12122a; --card-bg: #1a1a3a; --accent: #e94560;
+            --gold: #f0c060; --text: #e0e0e0; --text-light: #c0c0c0; --text-muted: #9090a0;
+            --border: #2a3050; --positive: #4ecdc4; --negative: #e94560; --radius: 16px;
+        }
+        * { margin:0; padding:0; box-sizing:border-box; }
+        body {
+            font-family: 'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;
+            background: radial-gradient(circle at 30% 30%, #1a1a3a, #0b0b1a);
+            color: var(--text); min-height:100vh; display:flex; align-items:center; justify-content:center;
+            position:relative; overflow-x:hidden; padding:20px;
+        }
+        body::before {
+            content:''; position:fixed; top:0;left:0;width:100%;height:100%;
+            background: radial-gradient(circle at 25% 40%, rgba(233,68,96,0.3) 0%, transparent 35%),
+                        radial-gradient(circle at 75% 40%, rgba(78,205,196,0.3) 0%, transparent 35%),
+                        radial-gradient(circle at 50% 55%, rgba(240,192,96,0.2) 0%, transparent 45%);
+            z-index:0; pointer-events:none; animation: pulseGlow 4s ease-in-out infinite alternate;
+        }
+        @keyframes pulseGlow { 0% { opacity:0.7; transform: scale(1); } 100% { opacity:1; transform: scale(1.03); } }
+        .launcher {
+            background: var(--panel-bg); border-radius: var(--radius); padding:36px 28px;
+            border:1px solid var(--border); box-shadow:0 8px 40px rgba(0,0,0,0.6), 0 0 60px rgba(233,68,96,0.15);
+            max-width:640px; width:100%; text-align:center; position:relative; z-index:1; backdrop-filter: blur(4px);
+        }
+        .launcher h1 { font-size:2rem; font-weight:700; background: linear-gradient(135deg, var(--gold), #f7d774, var(--accent)); -webkit-background-clip:text; -webkit-text-fill-color:transparent; background-clip:text; margin-bottom:8px; }
+        .input-row { display:flex; gap:12px; margin:24px 0; }
+        .input-row input { flex:1; padding:14px 20px; border-radius:30px; border:2px solid var(--border); background:var(--card-bg); color:var(--text); font-size:1rem; outline:none; }
+        .input-row input:focus { border-color:var(--accent); }
+        .btn { padding:14px 32px; border-radius:30px; border:none; cursor:pointer; font-size:1rem; font-weight:600; background:var(--accent); color:#fff; transition:0.3s; }
+        .btn:hover { background:#ff5a75; transform:translateY(-2px); }
+        .history-panel { margin-top:32px; text-align:left; border-top:1px solid var(--border); padding-top:20px; }
+        .history-list { display:flex; flex-wrap:wrap; gap:8px; max-height:200px; overflow-y:auto; }
+        .history-item { background:var(--card-bg); border-radius:20px; padding:8px 16px; cursor:pointer; font-size:0.85rem; color:var(--text-light); }
+        .delete-btn { color:var(--negative); margin-left:8px; cursor:pointer; }
+        @media (max-width:500px) { .input-row { flex-direction:column; } }
+    </style>
+</head>
+<body>
+<div class="launcher" id="launcherPanel">
+    <div style="font-size:3rem;">⚡</div>
+    <h1>AI 模拟华语辩论赛</h1>
+    <p style="color:var(--text-muted); margin-bottom:24px;">四对四标准赛制 · 动态辩题适配 · 精准篇幅控制</p>
+    <div class="input-row">
+        <input type="text" id="topicInput" placeholder="辩题，例如：文化出口应该立足于国内/国外" autocomplete="off">
+        <button class="btn" id="btnStart">▶ 开始辩论</button>
+    </div>
+    <div style="font-size:0.8rem;color:var(--text-muted);">💡 辩题含“/”时前后为正反方命题</div>
+    <div class="history-panel" id="historyPanel">
+        <div style="font-weight:600;color:var(--gold);margin-bottom:12px;">📚 已保存的辩论记录</div>
+        <div class="history-list" id="historyList"><span style="color:var(--text-muted);">暂无保存记录</span></div>
+        <button class="btn" id="btnClearHistory" style="margin-top:12px; padding:8px 20px; background:#2a3a5c;">🗑 清空全部记录</button>
+    </div>
+</div>
+<div id="toastContainer" style="position:fixed;top:20px;right:20px;z-index:1000;"></div>
+<script>
+(function() {
+    let allSaved = {};
+    function loadAll() { try { const r = localStorage.getItem('ai_debate_all_records'); if(r) allSaved = JSON.parse(r); else allSaved = {}; } catch(e) { allSaved = {}; } }
+    function saveAll() { try { localStorage.setItem('ai_debate_all_records', JSON.stringify(allSaved)); } catch(e) {} }
+    function runCount(topic) { let max=0; Object.keys(allSaved).forEach(k=>{ if(k.startsWith(topic+' #')){ const n=parseInt(k.split(' #')[1]); if(!isNaN(n)&&n>max) max=n; } }); return max; }
+    function escapeHtml(s){ const d=document.createElement('div'); d.textContent=s; return d.innerHTML; }
+    function showToast(msg){ const c=document.getElementById('toastContainer'); const t=document.createElement('div'); t.style.cssText='background:#2a2a40;color:#fff;padding:10px 20px;border-radius:25px;margin-bottom:8px;'; t.textContent=msg; c.appendChild(t); setTimeout(()=>t.remove(),2500); }
+    function deleteRec(name){ if(confirm(`删除"${name}"？`)){ delete allSaved[name]; saveAll(); updateHistory(); showToast('已删除'); } }
+    function clearAll(){ if(Object.keys(allSaved).length===0){ showToast('无记录'); return; } if(confirm('清空全部记录？')){ allSaved={}; saveAll(); updateHistory(); showToast('已清空'); } }
+    function updateHistory(){
+        const l = document.getElementById('historyList');
+        const keys = Object.keys(allSaved).sort((a,b)=>(allSaved[b].timestamp||'').localeCompare(allSaved[a].timestamp||''));
+        if(keys.length===0){ l.innerHTML='<span style="color:var(--text-muted);">暂无保存记录</span>'; return; }
+        l.innerHTML=keys.map(k=>{ const d=allSaved[k]; const w=d.result?d.result.winner:'?'; return `<div class="history-item" data-name="${escapeHtml(k)}">📝 ${escapeHtml(k)} <span style="color:var(--gold);">🏆${w}</span> <span class="delete-btn">✕</span></div>`; }).join('');
+        document.querySelectorAll('.history-item').forEach(item=>{ item.addEventListener('click', function(e){ if(e.target.classList.contains('delete-btn')) return; openDebateWithSave(this.dataset.name); }); });
+        document.querySelectorAll('.delete-btn').forEach(btn=>{ btn.addEventListener('click', function(e){ e.stopPropagation(); deleteRec(this.parentElement.dataset.name); }); });
+    }
+    function openDebateWithTopic(topic){
+        const seed = Date.now() + Math.floor(Math.random() * 100000);
+        const cnt=runCount(topic)+1; const saveName=`${topic} #${cnt}`;
+        const params=new URLSearchParams(); params.set('topic',topic); params.set('seed',seed); params.set('saveName',saveName);
+        const w=window.open(location.origin+location.pathname+'?'+params.toString(),'_blank');
+        if(!w) showToast('请允许弹出窗口');
+    }
+    function openDebateWithSave(saveName){ window.open(location.origin+location.pathname+'?load='+encodeURIComponent(saveName),'_blank'); }
+    document.getElementById('btnStart').addEventListener('click',()=>{ const t=document.getElementById('topicInput').value.trim(); if(!t) return showToast('请输入辩题'); openDebateWithTopic(t); });
+    document.getElementById('topicInput').addEventListener('keydown',e=>{ if(e.key==='Enter') document.getElementById('btnStart').click(); });
+    document.getElementById('btnClearHistory').addEventListener('click',clearAll);
+    loadAll(); updateHistory();
+    const urlParams=new URLSearchParams(window.location.search);
+    if(urlParams.get('topic') && urlParams.get('seed')){
+        document.body.innerHTML=''; const app=document.createElement('div'); app.id='debateApp'; document.body.appendChild(app);
+        const style=document.createElement('style'); style.textContent=debateStyles(); document.head.appendChild(style);
+        const script=document.createElement('script'); script.textContent=generateDebateScript(urlParams.get('topic'),urlParams.get('seed'),urlParams.get('saveName'));
+        document.body.appendChild(script);
+    } else if(urlParams.get('load')){
+        document.body.innerHTML=''; const app=document.createElement('div'); app.id='debateApp'; document.body.appendChild(app);
+        const style=document.createElement('style'); style.textContent=debateStyles(); document.head.appendChild(style);
+        const script=document.createElement('script'); script.textContent=`(${generateLoadScript.toString()})('${urlParams.get('load')}')`;
+        document.body.appendChild(script);
+    }
+})();
+
+function debateStyles(){ return `:root{--bg:#0b0b1a;--panel-bg:#12122a;--card-bg:#1a1a3a;--accent:#e94560;--gold:#f0c060;--text:#e0e0e0;--text-light:#c0c0c0;--text-muted:#9090a0;--border:#2a3050;--positive:#4ecdc4;--negative:#e94560;--chair:#f0c060;--judge:#a78bfa;--radius:16px;}*{margin:0;padding:0;box-sizing:border-box;}body{font-family:'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;background:var(--bg);color:var(--text);min-height:100vh;padding:20px;}.app-container{max-width:1000px;margin:0 auto;}.stage{background:var(--panel-bg);border-radius:var(--radius);border:1px solid var(--border);max-height:65vh;overflow-y:auto;padding:20px;}.speech-bubble{padding:14px 18px;border-radius:16px;margin-bottom:16px;line-height:1.7;}.speech-positive{background:#17302e;border-left:4px solid var(--positive);}.speech-negative{background:#2e171e;border-left:4px solid var(--negative);}.speech-chair{background:#1f1a10;border-left:4px solid var(--chair);text-align:center;}.speech-judge{background:#1a1830;border-left:4px solid var(--judge);}.duration-tag{color:#f0c060;font-size:0.7rem;font-weight:600;}.btn-secondary{background:#2a3a5c;color:var(--text);border:1px solid var(--border);padding:8px 16px;border-radius:20px;cursor:pointer;}.hidden{display:none!important;}`;}
+
+function generateDebateScript(topic, seed, saveName){
+    const safeTopic=JSON.stringify(topic); const safeSeed=parseInt(seed); const safeSaveName=JSON.stringify(saveName);
+    return `(function(){try{
+const safeTopic=${safeTopic};const safeSaveName=${safeSaveName};const seed=${safeSeed};
+let speed=5,isRunning=true,isPaused=false,stepIdx=0,timeout=null,debateData=null;
+function rng(s){return function(){s=(s*1664525+1013904223)&0xFFFFFFFF;return(s>>>0)/0xFFFFFFFF;}}
+function pick(arr,r){if(!arr.length)return{text:''};return arr[Math.floor(r()*arr.length)];}
+function shuffle(arr,r){const a=[...arr];for(let i=a.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
+
+let posProp=safeTopic,negProp=safeTopic;
+if(safeTopic.includes('/')){
+    const parts=safeTopic.split('/');
+    const left=parts[0].trim();
+    const right=parts[1]?parts[1].trim():'';
+    if(/^(不|没|非|无|否)/.test(right)){
+        const base=left.replace(/是$/,'');
+        posProp = base + right.replace(/^(不|没|非)/,'是');
+        negProp = base + right;
+    } else {
+        const leftWords = left.replace(/\\s/g,'').split('');
+        const rightWords = right.replace(/\\s/g,'').split('');
+        if(rightWords.length < 3 && leftWords.length > 2){
+            const common = left.replace(/应该|必须|是/g,'').trim();
+            posProp = left;
+            negProp = common + right;
+        } else { posProp = left; negProp = right; }
+    }
+} else { negProp='不'+safeTopic.replace(/是否|应该/g,''); }
+
+function extractKeys(str){
+    const stop=['的','了','是','在','和','与','或','更','很','都','也','不','要','有','人','我们','这','那','什么','怎么','为什么','因为','所以','但是','然而','虽然','如果','那么','是否','应该','应当','可以','能够'];
+    let c=str.replace(/[？?！!，,。、]/g,' '); stop.forEach(w=>{c=c.replace(new RegExp(w,'g'),' ');});
+    return [...new Set(c.split(/\\s+/).filter(w=>w.length>=1))];
+}
+const topicKeys = extractKeys(posProp+' '+negProp);
+
+const KNOWLEDGE = [
+    {kw:['英雄','成败','历史'], text:'司马迁在《史记》中为项羽立本纪，不以一时成败论英雄。'},
+    {kw:['英雄','正义','法律'], text:'马丁·路德·金领导非暴力民权运动，虽被暗杀但推动平权。'},
+    {kw:['英雄','信念'], text:'文天祥兵败被俘，从容就义，留取丹心照汗青。'},
+    {kw:['逻辑','评价','成败'], text:'仅以结果评判，忽视过程中的努力与道义，是典型的“结果主义谬误”。'},
+    {kw:['文化','国内','本土'], text:'《流浪地球》成功将中国科幻推向世界，展现本土文化魅力。'},
+    {kw:['文化','国外','国际'], text:'好莱坞电影融入各国文化元素，保持全球竞争力。'},
+    {kw:['文化','输出','李子柒'], text:'李子柒的视频以中国田园生活为内核，在全球获得数千万粉丝。'},
+    {kw:['文化','动漫','日本'], text:'日本动漫产业从本土二次元文化崛起，席卷全球。'},
+    {kw:['文化','传统','创新'], text:'故宫博物院通过数字化让千年文物焕发新生，是传统文化的创新典范。'},
+    {kw:['科技','创新','5G'], text:'华为坚持自主研发5G技术，在通信领域取得全球领先。'},
+    {kw:['科技','互联网','抖音'], text:'TikTok凭借算法推荐引擎，成功打入欧美市场。'},
+    {kw:['健康','熬夜','睡眠'], text:'世界卫生组织将熬夜列为2A类致癌因素。'},
+    {kw:['压力','现代人','焦虑'], text:'美国心理学会调查显示75%成年人因压力导致睡眠障碍。'},
+    {kw:['名言','坚持'], text:'爱迪生：“天才是1%的灵感加上99%的汗水。”'},
+    {kw:['名言','勇气'], text:'罗曼·罗兰：“世界上只有一种英雄主义。”'},
+    {kw:['名言','智慧'], text:'老子：“知人者智，自知者明。”'},
+    {kw:['经济','出口','高铁'], text:'中国高铁技术出口印尼，成为标准走出去的典范。'},
+    {kw:['教育','留学','文化'], text:'孔子学院在全球设立，成为中国文化输出的重要窗口。'},
+    {kw:['音乐','K-POP','全球'], text:'韩国流行音乐K-POP从本土出发，风靡全球。'},
+    {kw:['文学','莫言','翻译'], text:'莫言作品被翻译成多国语言，帮助中国文化走向世界。'}
+];
+
+function smartSearch(kws, count, r){
+    let scored = KNOWLEDGE.map(item => ({...item, score: item.kw.filter(k => kws.some(tk => tk.includes(k) || k.includes(tk))).length}));
+    scored = scored.filter(i => i.score > 0);
+    if(scored.length === 0) scored = KNOWLEDGE.map(c => ({...c, score: 1}));
+    scored.sort((a,b) => b.score - a.score);
+    return shuffle(scored, r).slice(0, count);
+}
+
+function ensureLen(text, min, max, r){
+    let current = text.length;
+    const pool = smartSearch(topicKeys, 30, r);
+    let used = new Set();
+    text.split('. ').forEach(s=>used.add(s));
+    let i = 0, tries = 0;
+    while(current < min && tries < 30){
+        const candidate = pool[i % pool.length].text;
+        if(!used.has(candidate)){
+            text += candidate + ' ';
+            used.add(candidate);
+            current = text.length;
+        }
+        i++; tries++;
+    }
+    return text.length > max ? text.slice(0, max) : text;
+}
+
+function getDynamicDefinition(side){
+    const myProp = side==='positive'?posProp:negProp;
+    if(safeTopic.includes('英雄')||safeTopic.includes('成败')){
+        return `首先明确概念。“英雄”是指那些在各自领域做出卓越贡献，其精神或行为具有高尚品格的人；“以成败论英雄”则意味着用最终的结果来评判一个人的英雄属性。`;
+    } else if(safeTopic.includes('文化')||safeTopic.includes('出口')){
+        return `首先明确概念。“文化出口”是指将一个国家或地区的文化产品、服务及价值观传播到国际市场；“立足国内”则强调以本土文化为根基，提升原创能力，而“立足国外”则侧重于迎合国际市场需求进行文化输出。`;
+    } else if(safeTopic.includes('熬夜')){
+        return `首先定义，“熬夜”通常指因工作、娱乐等原因，在深夜保持清醒状态，主动牺牲睡眠时间的行为。而“病”与“药”的争论，焦点在于熬夜对身心健康的影响是弊大于利还是利大于弊。`;
+    } else {
+        return `首先，我们需要对辩题中的核心概念进行界定。“${myProp}”意味着……`;
+    }
+}
+
+function genConstructive(side, r){
+    const myProp = side==='positive'?posProp:negProp;
+    const cases = smartSearch(topicKeys, 12, r);
+    let text = `谢谢主席。各位评委、对方辩友，大家好！\\n\\n今天我方的观点是“${myProp}”。${getDynamicDefinition(side)}\\n\\n我方认为这一立场具有充分的合理性，理由如下：\\n\\n`;
+    for(let i=0; i<3; i++){
+        const c = cases[i] || cases[0];
+        text += `第${i+1}，${c.text}。这有力地证明了“${myProp}”的正确性。\\n`;
+        text += `进一步展开，${pick(["从社会发展角度来看","从历史经验来看","从价值导向来看"], r)}，${myProp}能够带来${pick(["更深远的影响","更持久的力量","更积极的变化"], r)}。\\n\\n`;
+    }
+    text += `综上所述，我方坚持“${myProp}”。谢谢。`;
+    return ensureLen(text, 800, 900, r);
+}
+
+function genClosing(side, r){
+    const myProp = side==='positive'?posProp:negProp;
+    const cases = smartSearch(topicKeys, 10, r);
+    let text = `各位评委，各位观众，真理越辩越明。今天我方从定义、逻辑、价值三个层面，全面论证了“${myProp}”。\\n\\n`;
+    text += `首先，回顾历史，${cases[0].text}，这深刻印证了我方观点。\\n`;
+    text += `其次，放眼当下，${cases[1].text}，更加凸显了“${myProp}”的现实意义。\\n`;
+    text += `最后，展望未来，只有坚持“${myProp}”，我们才能在${pick(["全球化的浪潮中","时代的变革中","激烈的竞争中"], r)}保持定力与方向。\\n\\n`;
+    text += `因此，我们恳请各位评委投出公正的一票，支持${side==='positive'?'正方':'反方'}。谢谢！`;
+    return ensureLen(text, 800, 900, r);
+}
+
+function genCrossfire(examinerSide, respondentSide, r){
+    const pairs = [];
+    const used = new Set();
+    for(let i=0;i<6;i++){
+        const angle = pick(['定义','逻辑','价值','事实','因果','比较'], r);
+        const caseItem = smartSearch(topicKeys, 1, r)[0];
+        const q = '【'+(examinerSide==='positive'?'正方':'反方')+'四辩】请问对方辩友，在'+angle+'层面，'+caseItem.text.substring(0,15)+'……您如何解释？';
+        if(used.has(q)) continue; used.add(q);
+        const a = '【'+(respondentSide==='positive'?'正方':'反方')+'一辩】'+pick(['我方认为已充分论证','对方混淆了概念','这恰恰支持我方'], r)+'。';
+        pairs.push({q: q.substring(0,50), a: a.substring(0,30)});
+    }
+    return pairs.slice(0,6);
+}
+
+function genFreeDebate(r){
+    const rounds = [];
+    const used = new Set();
+    for(let i=0;i<14;i++){
+        const side = i%2===0?'positive':'negative';
+        const speaker = side==='positive'?'正方':'反方';
+        const caseItem = smartSearch(topicKeys, 1, rng(seed+i))[0];
+        const point = side==='positive'? '【'+speaker+'】'+posProp+'，因为'+caseItem.text.substring(0,25)+'……':'【'+speaker+'】'+negProp+'才是正解，'+caseItem.text.substring(0,25)+'……';
+        if(used.has(point) || point.length<25 || point.length>70) continue;
+        used.add(point); rounds.push({text: point, dur: Math.ceil(point.length/5.5), side});
+    }
+    return rounds.slice(0,13);
+}
+
+const phases=[{id:'chair',type:'chair',sec:45},{id:'pos1',type:'con',side:'positive',sec:180},{id:'neg4x',type:'cross',ex:'negative',res:'positive',sec:90},{id:'neg1',type:'con',side:'negative',sec:180},{id:'pos4x',type:'cross',ex:'positive',res:'negative',sec:90},{id:'pos2',type:'reb',side:'positive',sec:120},{id:'neg3x',type:'cross',ex:'negative',res:'positive',sec:90},{id:'neg2',type:'reb',side:'negative',sec:120},{id:'pos3x',type:'cross',ex:'positive',res:'negative',sec:90},{id:'pos3',type:'sum',side:'positive',sec:90},{id:'neg3',type:'sum',side:'negative',sec:90},{id:'free',type:'free',sec:480},{id:'neg4',type:'close',side:'negative',sec:180},{id:'pos4',type:'close',side:'positive',sec:180},{id:'judge',type:'judge',sec:120}];
+const steps=[];
+phases.forEach((p,pi)=>{
+    const pr=rng(seed+pi*1000);
+    if(p.type==='chair'){
+        let t=`各位评委、辩手，大家好！本场辩题：“${safeTopic}”。正方立场“${posProp}”，反方立场“${negProp}”。精彩辩论即刻开始。`;
+        t=ensureLen(t,25,45*5,pr); steps.push({id:p.id,name:'主席开场',speaker:'主席',role:'chair',text:t,dur:Math.ceil(t.length/5.5)});
+    }else if(p.type==='con'){
+        const sp=genConstructive(p.side,pr); steps.push({id:p.id,name:'立论',speaker:(p.side==='positive'?'正方':'反方')+'一辩',role:'debater',side:p.side,text:sp,dur:180});
+    }else if(p.type==='reb'){
+        const c=smartSearch(topicKeys,3,pr); let t='谢谢主席。对方立论存在误区。“'+c[0].text+'”恰恰证明'+(p.side==='positive'?posProp:negProp)+'更合理。'+c[1].text+' 进一步印证。谢谢。';
+        t=ensureLen(t,200,300,pr); steps.push({id:p.id,name:'申论',speaker:(p.side==='positive'?'正方':'反方')+'二辩',role:'debater',side:p.side,text:t,dur:120});
+    }else if(p.type==='sum'){
+        let t='谢谢主席。前半场我方已证明“'+(p.side==='positive'?posProp:negProp)+'”。对方在核心争议上未能有效回应。综上我方优势明显。';
+        t=ensureLen(t,150,250,pr); steps.push({id:p.id,name:'小结',speaker:(p.side==='positive'?'正方':'反方')+'三辩',role:'debater',side:p.side,text:t,dur:90});
+    }else if(p.type==='close'){
+        const sp=genClosing(p.side,pr); steps.push({id:p.id,name:'总结陈词',speaker:(p.side==='positive'?'正方':'反方')+'四辩',role:'debater',side:p.side,text:sp,dur:180});
+    }else if(p.type==='cross'){
+        const pairs=genCrossfire(p.ex,p.res,pr);
+        pairs.forEach(pair => {
+            steps.push({id:p.id,name:'质询',speaker:(p.ex==='positive'?'正方':'反方')+'四辩',role:'examiner',text:pair.q,dur:Math.ceil(pair.q.length/5.5)});
+            steps.push({id:p.id,name:'回应',speaker:(p.res==='positive'?'正方':'反方')+'一辩',role:'debater',text:pair.a,dur:Math.ceil(pair.a.length/5.5)});
+        });
+    }else if(p.type==='free'){
+        const rounds=genFreeDebate(pr);
+        rounds.forEach(r => steps.push({id:p.id,name:'自由辩论',speaker:r.side==='positive'?'正方':'反方',role:'free',side:r.side,text:r.text,dur:r.dur}));
+    }else if(p.type==='judge'){
+        const ps=70+Math.floor(pr()*25), ns=70+Math.floor(pr()*25);
+        const win=ps>ns?'正方':'反方';
+        const com=`评委组判决：正方 ${ps}分，反方 ${ns}分。获胜方：${win}。${win}在论证与论据匹配度上更胜一筹。`;
+        steps.push({id:p.id,name:'评委判决',speaker:'评委',role:'judge',text:com,dur:Math.ceil(com.length/5.5), result:{positiveScore:ps,negativeScore:ns,winner:win}});
+    }
+});
+debateData={topic:safeTopic,saveName:safeSaveName,seed,flowSteps:steps,result:null};
+document.getElementById('debateApp').innerHTML='<div class="app-container"><div class="header" style="text-align:center;padding:20px;"><h1>AI模拟华语辩论赛</h1><p>辩题：'+safeTopic+'</p></div><div class="controls-bar" style="display:flex;gap:10px;margin-bottom:16px;"><span>速度：</span><input type="range" id="speedSlider" min="1" max="10" value="5"><span id="speedDisplay">中速</span><button class="btn-secondary" id="btnPause">⏯暂停</button><button class="btn-secondary" id="btnSkip">⏭跳过</button><span id="progressLabel">准备中...</span></div><div class="stage"><div id="speechContainer"></div><div id="resultBanner" class="hidden"></div></div></div>';
+const $spc=document.getElementById('speechContainer');const $resB=document.getElementById('resultBanner');const $prog=document.getElementById('progressLabel');
+const $pause=document.getElementById('btnPause');const $skip=document.getElementById('btnSkip');const $speed=document.getElementById('speedSlider');const $spdDisp=document.getElementById('speedDisplay');
+function render(s,i){
+    const div=document.createElement('div');
+    div.className='speech-bubble '+(s.side==='positive'?'speech-positive':s.side==='negative'?'speech-negative':s.role==='chair'?'speech-chair':'speech-judge');
+    div.innerHTML='<div><strong>'+(s.role==='chair'?'[主席]':s.role==='judge'?'[评委]':s.speaker)+'</strong> '+s.name+' <span class="duration-tag">[约'+s.dur+'秒]</span></div><div style="white-space:pre-wrap;">'+s.text+'</div>';
+    $spc.appendChild(div); $spc.parentElement.scrollTop=$spc.parentElement.scrollHeight;
+}
+function execStep(){
+    if(!isRunning||stepIdx>=steps.length){finish();return;}
+    if(isPaused)return;
+    const s=steps[stepIdx]; $prog.textContent='环节 '+(stepIdx+1)+'/'+steps.length;
+    render(s,stepIdx); if(s.result)debateData.result=s.result;
+    timeout=setTimeout(()=>{stepIdx++;execStep();},Math.max(300,s.dur*1000/(speed*0.5)));
+}
+function finish(){
+    isRunning=false;clearTimeout(timeout);
+    if(debateData.result){$resB.classList.remove('hidden');$resB.innerHTML='<div style="font-size:1.5rem;color:var(--gold);">🏆 获胜方：'+debateData.result.winner+'</div><div>正方 '+debateData.result.positiveScore+' 分 | 反方 '+debateData.result.negativeScore+' 分</div>';}
+    try{const all=JSON.parse(localStorage.getItem('ai_debate_all_records')||'{}');all[safeSaveName]=debateData;localStorage.setItem('ai_debate_all_records',JSON.stringify(all));}catch(e){}
+}
+$pause.onclick=()=>{isPaused=!isPaused;$pause.textContent=isPaused?'▶继续':'⏯暂停';if(!isPaused)execStep();};
+$skip.onclick=()=>{if(!isRunning)return;clearTimeout(timeout);stepIdx++;execStep();};
+$speed.oninput=()=>{speed=parseInt($speed.value);$spdDisp.textContent=speed<=2?'很慢':speed<=4?'慢速':speed<=6?'中速':speed<=8?'快速':'极速';};
+execStep();
+}catch(e){document.getElementById('debateApp').innerHTML='<div style="color:red">错误：'+e.message+'</div>';}})();`;
+}
+
+function generateLoadScript(saveName){
+    return `(function(){try{const d=JSON.parse(localStorage.getItem('ai_debate_all_records')||'{}')['${saveName}'];if(!d){document.body.innerHTML='未找到记录';return;}const s=d.flowSteps;document.getElementById('debateApp').innerHTML='<div class="app-container"><h2>辩题：'+d.topic+' （已保存）</h2><div class="stage"><div id="speechContainer"></div><div id="resultBanner" class="hidden"></div></div></div>';const c=document.getElementById('speechContainer');s.forEach(st=>{const div=document.createElement('div');div.className='speech-bubble '+(st.side==='positive'?'speech-positive':st.side==='negative'?'speech-negative':st.role==='chair'?'speech-chair':'speech-judge');div.innerHTML='<div><strong>'+(st.role==='chair'?'[主席]':st.role==='judge'?'[评委]':st.speaker)+'</strong> '+st.name+' <span class="duration-tag">[约'+st.dur+'秒]</span></div><div style="white-space:pre-wrap;">'+st.text+'</div>';c.appendChild(div);});if(d.result){const r=d.result;document.getElementById('resultBanner').innerHTML='<div>🏆 获胜方：'+r.winner+'</div><div>正方 '+r.positiveScore+' 分 | 反方 '+r.negativeScore+' 分</div>';}})catch(e){document.getElementById('debateApp').innerHTML='错误';}})();`;
+}
+</script>
+</body>
+</html>
